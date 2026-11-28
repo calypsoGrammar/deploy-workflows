@@ -452,17 +452,26 @@ jobs:
             echo "::warning title=APP_URL may not be this server::$site_host resolves to ${site_ips:-nothing}, but the deploy goes to $CLOUDWAYS_HOST ($server_ips). Unless a CDN sits in front, APP_URL is probably the wrong site."
           fi
 
+          # A 200 that is an HTML page is not the file: the server's firewall (Imunify360 on Cloudways) can answer
+          # GitHub's runners with a challenge page, and an app may answer unknown paths with its own page. The raw
+          # files are never HTML, so only a 200 that is not a web page counts as public. The body is never printed.
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
           for file in .env composer.json artisan; do
-            code="$(curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" --max-time 15 "$url/$file" || true)"
-            if [ "$code" = 200 ]; then
-              echo "::error title=App files are publicly readable::$url/$file returns 200. In Cloudways set Application Settings → General → Webroot to public_html/public before deploying."
+            result="$(curl -s -o "$body" -w '%{http_code} %{content_type}' "${auth[@]}" --max-time 15 "$url/$file" || true)"
+            code="${result%% *}"
+            type="${result#* }"
+            if [ "$code" = 200 ] && { [[ "$type" == text/html* ]] || [ "$(head -c 512 "$body" | tr -d ' \t\r\n' | head -c 1)" = '<' ]; }; then
+              echo "::warning title=Got a web page for $file::$url/$file returns 200 with a web page (${type:-no content type}), not the file itself: likely a firewall challenge for GitHub's runners, or the app's own page. It is not counted as public."
+            elif [ "$code" = 200 ]; then
+              echo "::error title=App files are publicly readable::$url/$file returns 200 (${type:-no content type}). In Cloudways set Application Settings → General → Webroot to public_html/public before deploying."
               exit 1
             elif [ "$code" = 000 ]; then
               echo "::error title=Couldn't check app files::No response for $url/$file, so it's unknown whether it's public."
               exit 1
             fi
           done
-          echo "OK: $url responds ($site_host → $site_ips), and .env, composer.json and artisan are not served"
+          echo "OK: $url responds ($site_host → $site_ips), and the raw .env, composer.json and artisan are not served"
 
       - name: Plan file changes (dry run)
         if: env.DRY_RUN == 'true'
