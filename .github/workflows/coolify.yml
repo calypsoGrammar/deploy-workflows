@@ -113,11 +113,32 @@ jobs:
             echo "::error title=Not on main::${sha::7} is not part of main. Merge it first; the deploy only takes commits from main."
             exit 1
           fi
+          # CI runs on pull requests and not again on main, so a merge's checks are those of the pull request's
+          # last commit. They count only when the merge changed nothing: the commit on main has exactly the tree
+          # that was tested (the branch was up to date with main, which branch protection requires).
+          tree_of() { gh api "repos/$GITHUB_REPOSITORY/git/commits/$1" -q .tree.sha 2> /dev/null || true; }
+          state_of() { gh api "repos/$GITHUB_REPOSITORY/commits/$1/check-runs?per_page=100" -q "[.check_runs[] | select(.name == \"$2\")] | sort_by(.completed_at) | last | (.status + \" \" + (.conclusion // \"\"))" 2> /dev/null || true; }
+          tested=""
+          sha_tree="$(tree_of "$sha")"
+          # A merge commit's second parent is the pull request's head; for a squash or rebase merge, ask which
+          # pull request the commit came from (that needs pull-requests: read in the caller; without it, none).
+          candidates="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" -q '.parents[1].sha // empty' 2> /dev/null || true)"
+          candidates="$candidates $(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" -q "[.[] | select(.merge_commit_sha == \"$sha\") | .head.sha] | .[]" 2> /dev/null || true)"
+          for candidate in $candidates; do
+            if [ -n "$sha_tree" ] && [ "$(tree_of "$candidate")" = "$sha_tree" ]; then tested="$candidate"; break; fi
+          done
+          [ -z "$tested" ] || echo "${sha::7} has the code of ${tested::7}, the pull request's last commit; its checks count for both"
           checked=()
           while IFS= read -r check; do
             check="$(echo "$check" | xargs)"
             [ -n "$check" ] || continue
-            state="$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" -q "[.check_runs[] | select(.name == \"$check\")] | sort_by(.completed_at) | last | (.status + \" \" + (.conclusion // \"\"))")" || state=""
+            state="$(state_of "$sha" "$check")"
+            if [ "$state" != "completed success" ] && [ -n "$tested" ]; then
+              state="$(state_of "$tested" "$check")"
+            fi
+            if [ "$state" != "completed success" ] && [ -z "$tested" ]; then
+              echo "::notice title=No tested pull request commit::CI runs on pull requests, not on main, and ${sha::7} has no pull request commit with the same code to take its checks from (the branch was behind main, it was pushed straight to main, or a squash merge's caller lacks pull-requests: read). Run the CI workflow on main by hand (Actions, Run workflow), then deploy again."
+            fi
             if [ "$state" != "completed success" ]; then
               echo "::error title=Checks not green::'$check' on ${sha::7} is '${state:-missing}'. Deploy only a commit whose checks all passed."
               exit 1

@@ -15,6 +15,11 @@ workflows here from the template.
 - **Environment names.** A target's variables and secrets live in the GitHub environment of the same name, or
   in the one the caller names with `environment` (for apps whose environment predates the contract).
 - **Only green commits on main.** The commit must be on main and the caller's `required_checks` must have passed.
+  CI runs on pull requests and not again on main, so a commit on main may take its checks from the pull
+  request's last commit, but only when the two have exactly the same code (same tree): a merge of a branch that
+  was up to date with main, which branch protection's "require branches to be up to date" ensures. A merge
+  commit finds that commit as its second parent; a squash or rebase merge asks which pull request it came from,
+  which needs `pull-requests: read` in the caller (the templates have it). Otherwise run CI on main by hand.
 - **Rollback is the same workflow with an earlier `ref`.** Ticking `rollback` with no ref deploys the `stable` tag.
   A production rollback then sets the `deploy-hold` tag: production deploys refuse until it is cleared
   (Actions → stable → Run workflow → `clear-hold`), so the next merge can't re-ship the fault.

@@ -28,6 +28,7 @@ on:
 permissions:
   contents: write
   checks: read
+  pull-requests: read
   deployments: write
   pages: write
   id-token: write
