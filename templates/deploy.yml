@@ -33,6 +33,7 @@ on:
 permissions:
   contents: write
   checks: read
+  pull-requests: read
   deployments: write
 
 jobs:
